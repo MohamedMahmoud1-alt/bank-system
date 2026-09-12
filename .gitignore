@@ -1,0 +1,18 @@
+# Secrets — never commit these
+.env
+.env.local
+*.pvk
+*.cer
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+*.swp
+
+# SSMS/VS local settings
+*.suo
+*.user
+.vs/
+
+certs/
+deploy-log.txt

@@ -1,0 +1,34 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getSession } from "@/lib/session";
+import { depositFunds } from "@/lib/transactions";
+
+export async function POST(req: NextRequest) {
+  const session = await getSession();
+  if (!session) {
+    return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  }
+
+  const body = await req.json().catch(() => null);
+  const accountId = Number(body?.accountId);
+  const amount = Number(body?.amount);
+  const description: string | undefined = body?.description;
+
+  if (!Number.isInteger(accountId) || !(amount > 0)) {
+    return NextResponse.json({ error: "Invalid deposit request." }, { status: 400 });
+  }
+
+  const result = await depositFunds({
+    accountId,
+    amount,
+    description,
+    initiatingCustomerId: session.loginType === "C" ? session.customerId : Number(body?.onBehalfOfCustomerId) || null,
+    authorizingEmployeeId: session.loginType === "E" ? session.employeeId : null,
+    userLoginId: session.userLoginId,
+  });
+
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error }, { status: 422 });
+  }
+
+  return NextResponse.json(result.data);
+}

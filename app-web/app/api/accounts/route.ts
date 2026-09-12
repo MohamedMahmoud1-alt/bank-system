@@ -1,0 +1,38 @@
+import { NextResponse } from "next/server";
+import { getSession } from "@/lib/session";
+import { getPool, sql } from "@/lib/db";
+
+export async function GET() {
+  const session = await getSession();
+
+  if (!session) {
+    return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  }
+
+  if (session.loginType !== "C" || !session.customerId) {
+    return NextResponse.json(
+      { error: "Only customers have a personal account list." },
+      { status: 403 },
+    );
+  }
+
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input("CustomerID", sql.Int, session.customerId).query(`
+      SELECT
+        a.AccountID,
+        a.CurrentBalance,
+        at.AccountTypeName,
+        ast.StatusName,
+        ca.RelationshipType
+      FROM Account a
+      INNER JOIN CustomerAccount ca ON a.AccountID = ca.AccountID
+      INNER JOIN AccountType at ON a.AccountTypeID = at.AccountTypeID
+      INNER JOIN AccountStatus ast ON a.AccountStatusID = ast.AccountStatusID
+      WHERE ca.CustomerID = @CustomerID AND ca.IsActive = 1
+      ORDER BY a.AccountID
+    `);
+
+  return NextResponse.json({ accounts: result.recordset });
+}
