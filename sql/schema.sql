@@ -136,6 +136,7 @@ CREATE TABLE Customer (
     PostalCode          NVARCHAR(20)    NULL,
     NationalIDEncrypted VARBINARY(256)  NOT NULL,  -- Encrypted at rest via CustomerDataKey
     NationalIDHash      BINARY(32)      NOT NULL,  -- SHA2_256, deterministic: enables uniqueness + lookup without decrypting
+    IsActive            BIT             NOT NULL    DEFAULT 1,
     CreatedAt           DATETIME2       NOT NULL    DEFAULT SYSUTCDATETIME(),
     UpdatedAt           DATETIME2       NULL,      
     
@@ -179,6 +180,45 @@ BEGIN
     WHERE CustomerID = @CustomerID;
 
     CLOSE SYMMETRIC KEY CustomerDataKey;
+END;
+GO
+
+-- Step 3.1.2: Admin customer creation. WebAppService has no direct INSERT on
+-- Customer (see Step 14.6) — this is the only path, so NationalID always goes
+-- through proper encryption/hashing instead of the app writing raw bytes.
+CREATE PROCEDURE usp_AdminCreateCustomer
+    @FirstName      NVARCHAR(50),
+    @LastName       NVARCHAR(50),
+    @DateOfBirth    DATE,
+    @Email          NVARCHAR(100),
+    @PhoneNumber    NVARCHAR(20),
+    @AddressLine1   NVARCHAR(100),
+    @AddressLine2   NVARCHAR(100) = NULL,
+    @City           NVARCHAR(50),
+    @Country        NVARCHAR(50),
+    @PostalCode     NVARCHAR(20) = NULL,
+    @NationalID     VARCHAR(20)
+WITH EXECUTE AS OWNER
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    OPEN SYMMETRIC KEY CustomerDataKey DECRYPTION BY CERTIFICATE CustomerDataCert;
+
+    INSERT INTO Customer (
+        FirstName, LastName, DateOfBirth, Email, PhoneNumber,
+        AddressLine1, AddressLine2, City, Country, PostalCode,
+        NationalIDEncrypted, NationalIDHash
+    )
+    VALUES (
+        @FirstName, @LastName, @DateOfBirth, @Email, @PhoneNumber,
+        @AddressLine1, @AddressLine2, @City, @Country, @PostalCode,
+        ENCRYPTBYKEY(KEY_GUID('CustomerDataKey'), @NationalID), dbo.fn_HashNationalID(@NationalID)
+    );
+
+    CLOSE SYMMETRIC KEY CustomerDataKey;
+
+    SELECT SCOPE_IDENTITY() AS CustomerID;
 END;
 GO
 
@@ -1119,6 +1159,50 @@ BEGIN
 END;
 GO
 
+-- Step 9.3.1: Admin account creation. Opens a new, zero-balance account and
+-- links it to its primary customer in one transaction. Any opening deposit is
+-- a separate usp_DepositFunds call afterward, so it goes through the normal
+-- transaction/audit trail instead of being silently set via a column default.
+CREATE PROCEDURE usp_AdminOpenAccount
+    @CustomerID             INT,
+    @AccountTypeID          INT,
+    @InterestSavingsRateID  INT = NULL,
+    @AuthorizingEmployeeID  INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM Customer WHERE CustomerID = @CustomerID AND IsActive = 1)
+        THROW 50301, 'Customer does not exist or is inactive.', 1;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM Employee
+        WHERE EmployeeID = @AuthorizingEmployeeID
+          AND IsActive = 1
+          AND (Position LIKE '%Manager%' OR Position LIKE '%Admin%')
+    )
+        THROW 50302, 'Authorizing employee does not exist, is inactive, or is not authorized to open accounts.', 1;
+
+    DECLARE @ActiveStatusID INT = (SELECT AccountStatusID FROM AccountStatus WHERE StatusName = 'Active');
+    DECLARE @NewAccountID INT;
+
+    BEGIN TRANSACTION;
+
+    INSERT INTO Account (AccountTypeID, AccountStatusID, InterestSavingsRateID)
+    VALUES (@AccountTypeID, @ActiveStatusID, @InterestSavingsRateID);
+
+    SET @NewAccountID = SCOPE_IDENTITY();
+
+    INSERT INTO CustomerAccount (AccountID, CustomerID, RelationshipType, IsActive)
+    VALUES (@NewAccountID, @CustomerID, 'Primary', 1);
+
+    COMMIT TRANSACTION;
+
+    SELECT @NewAccountID AS AccountID;
+END;
+GO
+
 -- Step 9.4: Sample transactions, now executed through the procedures above so
 -- they get the same validation, locking and fee handling as real traffic.
 -- Each call is individually try/caught: seed-data mistakes shouldn't prevent the
@@ -1563,6 +1647,33 @@ GRANT EXECUTE ON usp_DepositFunds TO WebAppService;
 GRANT EXECUTE ON usp_WithdrawFunds TO WebAppService;
 GRANT EXECUTE ON usp_TransferFunds TO WebAppService;
 
+-- Admin panel: customer, employee, account, and login management, plus reports.
+-- Customer NationalID fields are deliberately NOT grantable here — creation goes
+-- through usp_AdminCreateCustomer (EXECUTE AS OWNER) so the raw bytes are never
+-- writable directly by the app.
+GRANT UPDATE ON Customer(FirstName, LastName, DateOfBirth, Email, PhoneNumber,
+    AddressLine1, AddressLine2, City, Country, PostalCode, IsActive, UpdatedAt) TO WebAppService;
+GRANT EXECUTE ON usp_AdminCreateCustomer TO WebAppService;
+
+GRANT INSERT, UPDATE ON Employee TO WebAppService;
+
+GRANT UPDATE ON Account(AccountStatusID, AccountTypeID, InterestSavingsRateID, UpdatedAt) TO WebAppService;
+GRANT EXECUTE ON usp_AdminOpenAccount TO WebAppService;
+
+GRANT INSERT, UPDATE ON CustomerAccount TO WebAppService;
+
+GRANT INSERT ON UserLogin TO WebAppService;
+GRANT UPDATE ON UserLogin(IsActive, PasswordHash, FailedLoginAttempts, LockoutEndDate, UpdatedAt) TO WebAppService;
+
+GRANT SELECT ON FailedTransactionLog TO WebAppService;
+GRANT SELECT ON OverdraftLog TO WebAppService;
+GRANT SELECT ON LoginErrorLog TO WebAppService;
+GRANT SELECT ON NationalIDAccessLog TO WebAppService;
+GRANT SELECT ON vw_OverdraftReport TO WebAppService;
+GRANT SELECT ON vw_FailedTransactionReport TO WebAppService;
+
+GRANT EXECUTE ON usp_GetCustomerNationalID TO WebAppService;
+
 -- The role above only defines permissions; something must actually connect as
 -- a member of it. This is the login the Next.js app's DB_USER/DB_PASSWORD
 -- point to (see app-web/.env.example) — deliberately not dbo/sysadmin.
@@ -1690,15 +1801,9 @@ INNER JOIN AccountType at ON a.AccountTypeID = at.AccountTypeID
 LEFT JOIN SavingsInterestRate sir ON a.InterestSavingsRateID = sir.InterestSavingsRateID AND sir.IsActive = 1
 WHERE at.AccountTypeName = 'Savings'
   AND a.AccountStatusID = (SELECT AccountStatusID FROM AccountStatus WHERE StatusName = 'Active');
+GO
 
-
-
-
-
-
-
-
-
-
-
-
+-- Step 16: Grants that reference Step 15 objects — must come after their
+-- CREATE statements above, unlike the rest of Step 14 which comes before them.
+GRANT SELECT ON vw_MonthlyInterestSummary TO WebAppService;
+GRANT EXECUTE ON usp_ProcessMonthlyInterest TO WebAppService;

@@ -25,6 +25,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true });
   } catch (err) {
+    // Without this, an unexpected failure (most commonly: can't reach the
+    // database) throws before any response body is written, and the client's
+    // res.json() call fails with a confusing "Unexpected end of JSON input"
+    // instead of a real error message.
     console.error("Login route failed:", err);
     return NextResponse.json(
       { error: "The server could not process the request. Check the server logs." },
@@ -32,3 +36,4 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+

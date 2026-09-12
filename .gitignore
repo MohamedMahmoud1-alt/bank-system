@@ -3,6 +3,8 @@
 .env.local
 *.pvk
 *.cer
+certs/
+deploy-log.txt
 
 # OS/editor noise
 .DS_Store
@@ -13,6 +15,3 @@ Thumbs.db
 *.suo
 *.user
 .vs/
-
-certs/
-deploy-log.txt

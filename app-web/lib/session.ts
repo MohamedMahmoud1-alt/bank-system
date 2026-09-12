@@ -10,6 +10,7 @@ export type SessionPayload = {
   employeeId: number | null;
   userLoginId: number;
   username: string;
+  isAdmin: boolean;
 };
 
 function getSecretKey() {

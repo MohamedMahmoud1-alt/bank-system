@@ -115,12 +115,24 @@ export async function authenticate(
       WHERE UserLoginID = @UserLoginID
     `);
 
+  let isAdmin = false;
+  if (user.LoginType === "E" && user.EmployeeID) {
+    const adminCheck = await pool.request().input("EmployeeID", sql.Int, user.EmployeeID).query(`
+        SELECT 1 FROM Employee
+        WHERE EmployeeID = @EmployeeID
+          AND IsActive = 1
+          AND (Position LIKE '%Manager%' OR Position LIKE '%Admin%')
+      `);
+    isAdmin = adminCheck.recordset.length > 0;
+  }
+
   await createSession({
     loginType: user.LoginType,
     customerId: user.CustomerID,
     employeeId: user.EmployeeID,
     userLoginId: user.UserLoginID,
     username,
+    isAdmin,
   });
 
   return { ok: true };
