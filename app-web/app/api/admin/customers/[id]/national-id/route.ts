@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin";
 import { getPool, sql } from "@/lib/db";
 
+// Azure SQL Serverless can take longer than Vercel's default timeout to wake
+// from auto-pause; give this route the full 60s Hobby-plan allowance.
+export const maxDuration = 60;
+
 export async function GET(
   _req: NextRequest,
   { params }: { params: { id: string } },

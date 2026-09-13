@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { transferFunds } from "@/lib/transactions";
 
+// Azure SQL Serverless can take longer than Vercel's default timeout to wake
+// from auto-pause; give this route the full 60s Hobby-plan allowance.
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   try {
     const session = await getSession();

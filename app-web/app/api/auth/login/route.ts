@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticate } from "@/lib/auth";
 
+// Azure SQL Serverless can take longer than Vercel's default timeout to wake
+// from auto-pause; give this route the full 60s Hobby-plan allowance.
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => null);

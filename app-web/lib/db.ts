@@ -6,6 +6,11 @@ const config: sql.config = {
   user: process.env.DB_USER ?? "",
   password: process.env.DB_PASSWORD ?? "",
   port: process.env.DB_PORT ? Number(process.env.DB_PORT) : 1433,
+  // Azure SQL Serverless can take 30-60s to resume from auto-pause. The
+  // mssql/tedious default (15s) isn't enough and produces a misleading
+  // ETIMEOUT that looks like a network/firewall problem.
+  connectionTimeout: 40000,
+  requestTimeout: 30000,
   options: {
     encrypt: true, // required for Azure SQL
     trustServerCertificate: process.env.DB_TRUST_SERVER_CERT === "true",

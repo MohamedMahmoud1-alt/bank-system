@@ -4,6 +4,10 @@ import { getSession } from "@/lib/session";
 import { getPool, sql } from "@/lib/db";
 import SignOutButton from "@/components/SignOutButton";
 
+// Azure SQL Serverless can take longer than Vercel's default timeout to wake
+// from auto-pause; give this page the full 60s Hobby-plan allowance.
+export const maxDuration = 60;
+
 type AccountRow = {
   AccountID: number;
   CurrentBalance: number;
